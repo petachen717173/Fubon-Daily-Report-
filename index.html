@@ -910,6 +910,7 @@ function todayVals(){
 }
 // ===== 匯入「市場狀況」Excel（巨集抓的每日市場資料）=====
 let mktHist=store.get('mktHist',{}); // 'YYYY/MM/DD' -> {mkt,fb,fs}
+let msRebate=store.get('msRebate',{}); // 'YYYY/MM/DD'（Market Share 檔資料截止日）-> {mtd,ytd} 實際 Rebate
 let mktMonths=store.get('mktMonths',{}); // 'YYYY/MM' -> {mkt（單邊）,fini（買+賣）}，來自 Market Share 檔的年度分頁
 function xlDateKey(v){
   if(v==null||v==='') return null;
@@ -948,6 +949,33 @@ function parseMarketBook(wb){
   throw new Error('找不到市場資料：請上傳 Market Share 檔（FINI Turnover 分頁）或市場狀況 Excel（集買、集賣、櫃買、櫃賣、集中總金額、櫃台總金額）。');
 }
 // MTD / YTD 的市場資料：如果匯入的歷史從月初／年初連續到今天，就直接加總
+// Market Share 檔第一個分頁：「FINI dept」區塊的 Rebate 列，有 MTD、YTD 實際數字（算到檔案最後一個有資料的交易日）
+function parseMarketRebate(wb){
+  for(const sn of wb.SheetNames){
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:null});
+    const hi=rows.findIndex(r=>r&&/^FINI dept/i.test(String(r[0]??'').trim())); if(hi<0) continue;
+    const h=rows[hi].map(c=>String(c??'').trim()); const cm=h.indexOf('MTD'), cy=h.indexOf('YTD'); if(cm<0||cy<0) continue;
+    for(let i=hi+1;i<rows.length;i++){ const r=rows[i]; if(!r) continue; const c0=String(r[0]??'').trim();
+      if(/^FINI dept/i.test(c0)) break;
+      if(c0==='Rebate'){ const mtd=Number(r[cm]), ytd=Number(r[cy]); if(isFinite(mtd)&&isFinite(ytd)&&r[cm]!==null&&r[cy]!==null) return {mtd,ytd}; } }
+  }
+  return null;
+}
+// MTD／YTD Rebate：Market Share 檔的實際數字（到檔案截止日）＋ 之後每天用規則算的 Rebate
+function rebateMS(scope,d){
+  const inP=x=>scope==='mtd'?x.slice(0,7)===d.slice(0,7):x.slice(0,4)===d.slice(0,4);
+  const ks=Object.keys(msRebate).filter(a=>a<=d).sort(); if(!ks.length) return null;
+  const a=ks[ks.length-1];
+  // 檔案截止日在同一個月（年）：從檔案的 MTD（YTD）往後加；在上個月（去年）：這個月（年）從 0 開始加
+  let s=inP(a)?Number(msRebate[a][scope]):0; if(!isFinite(s)) return null;
+  if(a===d) return s;
+  const saved=db(); const mid=Object.keys(saved).filter(x=>x>a&&x<d);
+  const gap=tradingDays('ytd',d)-(a.slice(0,4)===d.slice(0,4)?tradingDays('ytd',a):0)-1;
+  if(mid.length!==gap) return null; // 中間有交易日沒做報表
+  for(const x of mid){ if(!inP(x)) continue; const r=saved[x].rpt; if(!r||r.rebate===null||r.rebate===undefined) return null; s+=r.rebate; }
+  if(!state||state.date!==d) return null; const tr=rebateToday(); if(tr===null||tr===undefined) return null;
+  return s+tr;
+}
 // Market Share 檔的年度分頁（例如「2026」）：每月一列 JAN～DEC，有 Market Turnover（雙邊）和 FINI（買+賣）
 function parseMarketMonths(wb){
   const out={};
@@ -993,10 +1021,11 @@ async function importMarketBook(file,say){
     const h=parseMarketBook(wb); const ds=Object.keys(h).sort();
     if(!ds.length) throw new Error('檔案裡沒有讀到任何一天的市場資料。');
     mktHist={...mktHist,...h}; store.set('mktHist',mktHist);
+    const rb=parseMarketRebate(wb); if(rb){ msRebate={...msRebate,[ds[ds.length-1]]:rb}; store.set('msRebate',msRebate); }
     const mm=parseMarketMonths(wb); const mks=Object.keys(mm).sort(); if(mks.length){ mktMonths={...mktMonths,...mm}; store.set('mktMonths',mktMonths); }
     ds.forEach(d=>{ const k='mkt:'+d; const m=store.get(k,{fb:null,fs:null,mkt:null,exch:null,rebate:null,adjTurn:0,adjComm:0}); m.fb=h[d].fb; m.fs=h[d].fs; m.mkt=h[d].mkt; store.set(k,m); });
     const has=state&&h[state.date];
-    say(`<span class="okc">✓ 已匯入 ${ds.length} 天的市場資料（${ds[0]}～${ds[ds.length-1]}）${mks.length?`，以及 ${mks[0].slice(0,4)} 年 ${+mks[0].slice(5)}～${+mks[mks.length-1].slice(5)} 月的月合計`:''}</span>${state?(has?'':`<span class="pending">；檔案還沒有 ${state.date}，請在下面手動填今天的 FINI 買進、賣出、市場成交值，MTD／YTD 會用檔案＋今天</span>`):''}`);
+    say(`<span class="okc">✓ 已匯入 ${ds.length} 天的市場資料（${ds[0]}～${ds[ds.length-1]}）${mks.length?`，以及 ${mks[0].slice(0,4)} 年 ${+mks[0].slice(5)}～${+mks[mks.length-1].slice(5)} 月的月合計`:''}${rb?`，Rebate MTD／YTD 到 ${ds[ds.length-1]}`:''}</span>${state?(has?'':`<span class="pending">；檔案還沒有 ${state.date}，請在下面手動填今天的 FINI 買進、賣出、市場成交值，MTD／YTD 會用檔案＋今天</span>`):''}`);
     persist();
   }catch(e){ say(`<span class="pending">${esc(e.message)}</span>`); }
 }
@@ -1182,6 +1211,7 @@ function cumulate(scope){ // scope 'mtd' | 'ytd'
   if(bd&&bd===d){ // 期初累計就截至今天（例如業績總覽截至今天）：直接用期初，不再加今天
     const b=base[scope]||{}; FIELDS.forEach(([k])=>{const v=pn(b[k]); if(v===null)missing.add(k); else sum[k]=v;}); days=Number(base[scope+'Days'])||1;
     const hs0=histSum(scope,d); if(hs0){ ['mkt','fb','fs'].forEach(k=>{sum[k]=hs0[k]; missing.delete(k);}); }
+    const rb0=rebateMS(scope,d); if(rb0!==null){ sum.rebate=rb0; missing.delete('rebate'); }
     return {sum,days:tradingDays(scope,d),missing,valid:true,hist:!!hs0};
   }
   const useBase=bd&&bd<d&&inScope(bd);
@@ -1201,6 +1231,7 @@ function cumulate(scope){ // scope 'mtd' | 'ytd'
   }
   if(!valid) FIELDS.forEach(([k])=>missing.add(k));
   const hs=histSum(scope,d); if(hs){ ['mkt','fb','fs'].forEach(k=>{sum[k]=hs[k]; missing.delete(k);}); }
+  const rb=rebateMS(scope,d); if(rb!==null){ sum.rebate=rb; if(valid) missing.delete('rebate'); }
   return {sum,days:tradingDays(scope,d),missing,valid,hist:!!hs};
 }
 function kpis(v,days,missing){
@@ -1279,7 +1310,8 @@ function inp(id,val,ph=''){return `<input type="text" inputmode="decimal" class=
 function renderInputs(R){
   const m=todayInput();
   const missM=[...cumulate('mtd').missing], missY=[...cumulate('ytd').missing];
-  const msCover=!!(state&&histSum('mtd',state.date)&&histSum('ytd',state.date)); // Market Share 已涵蓋 MTD／YTD 的市場與 FINI
+  const msCover=!!(state&&histSum('mtd',state.date)&&histSum('ytd',state.date));
+  const rbCover=!!(state&&rebateMS('mtd',state.date)!==null&&rebateMS('ytd',state.date)!==null); // Market Share 已涵蓋 MTD／YTD 的市場與 FINI
   const nm=Object.fromEntries(FIELDS);
   $('#reportInputs').innerHTML=`
   <details open><summary>本日市場資料與費用（${state.date}，依日期記住）</summary><div class="mkimp"><label class="btn">匯入 Market Share／市場狀況 Excel<input type="file" id="mkBook" accept=".xlsm,.xlsx,.xls" hidden></label><span class="msg" id="mkBookMsg">${Object.keys(mktHist).length?`已有 ${Object.keys(mktHist).length} 天市場資料（到 ${Object.keys(mktHist).sort().pop()}）`:''}</span></div><div class="grid">
@@ -1293,12 +1325,12 @@ function renderInputs(R){
   </div>
   <label class="holi">休市日（平日扣掉這些日期就是交易日；颱風假等臨時休市請加在這裡）<textarea data-f="h.list" rows="2">${esc(holidays)}</textarea></label></details>
   ${''}<details ${missM.length||missY.length?'open':''}><summary>期初累計${missM.length||missY.length?'<span class="pending"> ・ MTD / YTD 有欄位缺資料</span>':''}</summary>
-  ${hist?`<div class="mkimp"><button id="histBase">用業績總覽帶入（截至 ${hist.cutoff}）</button><span class="msg">Rebate 需要手動填</span></div>`:''}
+  ${hist?`<div class="mkimp"><button id="histBase">用業績總覽帶入（截至 ${hist.cutoff}）</button>${rbCover?'':'<span class="msg">Rebate 需要手動填</span>'}</div>`:''}
   <div class="grid"><label>累計截止日（YYYY/MM/DD）<input type="text" class="num" data-f="b.date" value="${esc(base.date)}" placeholder="2026/10/20"></label>
     <label>MTD 交易日數（自動）<input type="text" disabled value="${state?tradingDays('mtd',state.date):''}"></label><label>YTD 交易日數（自動）<input type="text" disabled value="${state?tradingDays('ytd',state.date):''}"></label></div>
   <div class="scroll" style="margin-top:8px"><table class="btab"><thead><tr><th>項目</th><th>MTD 累計</th><th>YTD 累計</th></tr></thead><tbody>
-   ${FIELDS.filter(([k])=>!(msCover&&['mkt','fb','fs'].includes(k))).map(([k,n])=>`<tr><td>${n}${missM.includes(k)||missY.includes(k)?' <span class="pending">缺</span>':''}</td><td>${inp('b.mtd.'+k,base.mtd[k])}</td><td>${inp('b.ytd.'+k,base.ytd[k])}</td></tr>`).join('')}
-  </tbody></table></div>${msCover?`<p class="msg" style="margin:8px 2px 0">市場成交值、FINI 買進／賣出：MTD、YTD 都用 Market Share 檔（資料到 ${Object.keys(mktHist).sort().pop()}），這裡不用填。</p>`:''}</details>`;
+   ${FIELDS.filter(([k])=>!(msCover&&['mkt','fb','fs'].includes(k))&&!(rbCover&&k==='rebate')).map(([k,n])=>`<tr><td>${n}${missM.includes(k)||missY.includes(k)?' <span class="pending">缺</span>':''}</td><td>${inp('b.mtd.'+k,base.mtd[k])}</td><td>${inp('b.ytd.'+k,base.ytd[k])}</td></tr>`).join('')}
+  </tbody></table></div>${msCover||rbCover?`<p class="msg" style="margin:8px 2px 0">${[msCover?'市場成交值、FINI 買進／賣出':'',rbCover?'Rebate':''].filter(Boolean).join('、')}：MTD、YTD 都用 Market Share 檔（資料到 ${Object.keys(mktHist).sort().pop()}），這裡不用填。</p>`:''}</details>`;
   {const ht=$('#reportInputs').querySelector('textarea[data-f="h.list"]'); if(ht) ht.addEventListener('change',()=>{ holidays=ht.value; store.set('holidays',holidays); const open=[...$('#reportInputs').querySelectorAll('details')].map(x=>x.open); renderReport(); [...$('#reportInputs').querySelectorAll('details')].forEach((x,j)=>x.open=open[j]); persist(); });}
   {const hb=$('#histBase'); if(hb) hb.addEventListener('click',()=>{ applyHistBase(); const open=[...$('#reportInputs').querySelectorAll('details')].map(x=>x.open); renderReport(); [...$('#reportInputs').querySelectorAll('details')].forEach((x,j)=>x.open=open[j]); persist(); });}
   {const mb=$('#mkBook'); if(mb) mb.addEventListener('change',e=>{const f=e.target.files[0]; e.target.value=''; if(!f)return; importMarketBook(f,m=>{ const open=[...$('#reportInputs').querySelectorAll('details')].map(x=>x.open); renderReport(); [...$('#reportInputs').querySelectorAll('details')].forEach((x,j)=>x.open=open[j]); $('#mkBookMsg').innerHTML=m; });});}
@@ -1691,7 +1723,7 @@ async function syncNow(reloadIfChanged=true){
 }
 async function applyPulled(){
   savedMap=store.get('acmap',{}); alias=store.get('alias',{});
-  targets=store.get('targets',targets); base=store.get('base',base); mktHist=store.get('mktHist',mktHist); mktMonths=store.get('mktMonths',mktMonths); hist=store.get('hist',hist); histIndex=null;
+  targets=store.get('targets',targets); base=store.get('base',base); mktHist=store.get('mktHist',mktHist); mktMonths=store.get('mktMonths',mktMonths); msRebate=store.get('msRebate',msRebate); hist=store.get('hist',hist); histIndex=null;
   rules=store.get('rebateRules',null)||rules; exchRate=store.get('exchRate',exchRate); brkMap=store.get('brkMap',null)||brkMap;
   snapKeys=(await IDB.keys().catch(()=>[])).map(String); fillDaySel();
   const want=(state&&state.date&&snapKeys.includes(state.date))?state.date:allDates().filter(d=>snapKeys.includes(d))[0];
@@ -1854,7 +1886,7 @@ async function boot(){
   document.querySelectorAll('.slot').forEach(sl=>sl.dataset.ph=sl.querySelector('.fn').textContent);
   const ok=await IDB.open();
   if(window.__wipeIDB&&IDB.ok){ try{ await IDB.req(IDB.db.transaction('snap','readwrite').objectStore('snap').clear()); await IDB.req(IDB.db.transaction('meta','readwrite').objectStore('meta').clear()); }catch(_){} }
-  await kvLoad(); mktHist=store.get('mktHist',{}); mktMonths=store.get('mktMonths',{}); hist=store.get('hist',null); histIndex=null;
+  await kvLoad(); mktHist=store.get('mktHist',{}); mktMonths=store.get('mktMonths',{}); msRebate=store.get('msRebate',{}); hist=store.get('hist',null); histIndex=null;
   snapKeys=(await IDB.keys().catch(()=>[])).map(String);
   fillDaySel();
   await syncBoot();
