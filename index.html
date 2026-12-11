@@ -1296,9 +1296,9 @@ function renderReport(){
      <tr><td class="sub">Rebate</td>${cols.map(c=>`<td class="r">${f0(R[c].rebate)}</td>`).join('')}</tr>
      <tr class="g3 net"><td class="sub">Net commission</td>${cols.map(c=>`<td class="r">${f0(R[c].net)}</td>`).join('')}</tr>
    </tbody></table>
-   <table class="dma"><thead><tr><th></th><th class="r">DMA 成交值</th><th class="r">占比</th></tr></thead><tbody>${dmaRow('日',R.day)}${dmaRow('月',R.mtd)}</tbody></table>
+   <table class="dma"><thead><tr><th></th><th class="r">DMA 成交值</th><th class="r">占比</th></tr></thead><tbody>${dmaRow('日',R.day)}${dmaRow('月',R.mtd)}${dmaRow('年',R.ytd)}</tbody></table>
    </div><div class="rp-right">${rankingsHTML()}</div></div>
-   <p class="foot">市佔率 = 本公司成交值 ÷（市場成交值 × 2）；FINI 市佔率 = 本公司成交值 ÷（FINI 買進 + 賣出）。MTD / YTD 目標 = 每日目標 × 交易日數（MTD ${R.mtd.days} 天、YTD ${R.ytd.days} 天）。${!R.mtd.valid||!R.ytd.valid?`<b> 尚未設定${!R.mtd.valid&&!R.ytd.valid?' MTD / YTD':!R.mtd.valid?' MTD':' YTD'} 的期初累計，相關數字以「—」顯示。</b>`:''}</p>
+
    <div id="brokerCard"></div>`;
   renderInputs(R);
   renderBroker();
@@ -1792,7 +1792,8 @@ async function saveOvDay(date,rows,fileName){
 }
 async function canWrite(date){ let s=null; try{s=await IDB.get(date);}catch(_){} if(!s||s.source==='overview') return true; return !!($('#ovOverwrite')&&$('#ovOverwrite').checked); }
 function weekdaysBetween(a,b){ const [y1,m1,d1]=a.split('/').map(Number),[y2,m2,d2]=b.split('/').map(Number); const t=new Date(y1,m1-1,d1), e=new Date(y2,m2-1,d2); let n=0; t.setDate(t.getDate()+1); while(t<e){ if(t.getDay()%6) n++; t.setDate(t.getDate()+1);} return n; }
-function lastTradingDay(){ const t=new Date(); while(t.getDay()===0||t.getDay()===6) t.setDate(t.getDate()-1); return `${t.getFullYear()}/${String(t.getMonth()+1).padStart(2,'0')}/${String(t.getDate()).padStart(2,'0')}`; }
+function lastTradingDay(){ // 總覽通常隔天才更新到前一個交易日，所以預設是今天之前的最後一個交易日
+  const t=new Date(); return prevTradingDay(`${t.getFullYear()}/${String(t.getMonth()+1).padStart(2,'0')}/${String(t.getDate()).padStart(2,'0')}`); }
 async function importOvDaily(file){
   const say=(m,err)=>{ $('#msg').dataset.hint=''; $('#msg').className=err?'msg err':'msg'; $('#msg').innerHTML=m; };
   try{
@@ -1826,6 +1827,7 @@ async function importOvDaily(file){
       loading=true;
       for(const d of dates){ if(!(await canWrite(d))){ skipped.push(d); continue; } await saveOvDay(d,ovSnapRows(Object.values(dgAgg(dated.filter(x=>x.d===d)))),file.name); done.push(d); }
       loading=false;
+      { const last=dates[dates.length-1]; const op=store.get('ovPrev',null); if(!op||op.date<last) store.set('ovPrev',{date:last,agg:dgAgg(rows)}); } // 之後改回只有月份時，用這份當差額的起點
       if(done.length) await loadDay(done[done.length-1]);
       const needEx=autoBase&&(pn((base.mtd||{}).exch)===null||pn((base.mtd||{}).rebate)===null||pn((base.ytd||{}).exch)===null||pn((base.ytd||{}).rebate)===null);
       say(`${autoBase?`月份的列已設為起點（截至 ${autoBase}）；`:''}<span class="okc">✓ 已用業績總覽建立 ${done.length} 天</span>${done.length?`（${done[0]}～${done[done.length-1]}）`:''}${skipped.length?`；<span class="pending">${skipped.join('、')} 已經用四個檔案建立過，沒有覆蓋（要覆蓋請勾「覆蓋已用四個檔案建立的日期」）</span>`:''}${needEx?` <span class="pending">請到報表下方「期初累計」補填截至 ${autoBase} 的 ${[pn((base.mtd||{}).exch)===null||pn((base.ytd||{}).exch)===null?'Exchange fee':'',pn((base.mtd||{}).rebate)===null||pn((base.ytd||{}).rebate)===null?'Rebate':''].filter(Boolean).join(' 和 ')}（MTD、YTD）。</span>`:''}`);
@@ -1843,7 +1845,14 @@ async function importOvDaily(file){
       prev={date:hist.cutoff,agg:h}; }
     if(day<=prev.date) throw new Error(`報表日期 ${day} 不能早於或等於上次的 ${prev.date}。`);
     if(!(await canWrite(day))) throw new Error(`${day} 已經用四個檔案建立過。要改用業績總覽，請勾「覆蓋已用四個檔案建立的日期」。`);
-    const cur=dgAgg(rows); const prevAgg=prev.date.slice(0,4)===day.slice(0,4)?prev.agg:{};
+    const cur=dgAgg(rows);
+    const cm0=Number(day.slice(5,7)); if(!rows.some(x=>x.m===cm0)) throw new Error(`總覽裡沒有 ${cm0} 月的資料，但報表日期是 ${day}。Date 欄只有月份時，請把上方「這次匯入算作」改成總覽實際更新到的日期。`);
+    const gapN=day.slice(0,4)===prev.date.slice(0,4)?tradingDays('ytd',day)-tradingDays('ytd',prev.date)-1:weekdaysBetween(prev.date,day);
+    if(gapN>0){ // 中間有交易日沒匯入：切不出當天，不把好幾天混成一天；改成把這份總覽設為新的起點
+      await importOverview(file,day); store.set('ovPrev',{date:day,agg:cur});
+      say(`<span class="pending">${prev.date} 和 ${day} 之間有 ${gapN} 個交易日沒有匯入，Date 欄又只有月份，切不出 ${day} 當天的數字。</span> <span class="okc">已把這份總覽設為新的起點（截至 ${day}）</span>，MTD／YTD 從這裡接續；下一個交易日更新總覽後再匯入，就會產生那一天的報表。要每天都有報表，請每天匯入，或讓新的日期在 Date 欄填真正的日期。`);
+      return; }
+    const prevAgg=prev.date.slice(0,4)===day.slice(0,4)?prev.agg:{};
     const cm=Number(day.slice(5,7)); const today=[]; let adjN=0, adjT=0;
     new Set([...Object.keys(cur),...Object.keys(prevAgg)]).forEach(k=>{
       const c=cur[k]||{}, p=prevAgg[k]||{}; const src=cur[k]||prevAgg[k];
@@ -1943,7 +1952,7 @@ function renderBroker(){
   ${B.ranked.map((b,i)=>`<tr class="${b.code==='SELF'?'self':''}"><td class="r">${i+1}</td><td>${nameCell(b)}</td>${cells(b)}</tr>`).join('')}
   ${B.others.map((b,i)=>`<tr class="${i===0?'sep':''}"><td></td><td>${nameCell(b)}</td>${cells(b)}</tr>`).join('')}
   </tbody></table></div>
-  <p class="foot">FINI = 券商成交值 ÷（FINI 買進 + 賣出）；Market = 券商成交值 ÷（市場成交值 × 2）。Fubon 取本工具的成交值；其他券商取「指定券商群業績表」。*若有鉅額交易，待隔日才會加入鉅額交易之數字統計，故當日會有誤差。(Numbers exclude crosses, will reflect a day late.)</p>`;
+  <p class="foot" style="color:#c0392b">*若有鉅額交易，待隔日才會加入鉅額交易之數字統計，故當日會有誤差。(Numbers exclude crosses, will reflect a day late.)</p>`;
   renderBrkMap();
 }
 function renderBrkMap(){
