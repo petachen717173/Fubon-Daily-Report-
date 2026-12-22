@@ -149,6 +149,35 @@ table.dma{max-width:420px}
 #reportCard.shot .rk4 th:nth-child(4),#reportCard.shot .rk4 td:nth-child(4){width:108px}
 #reportCard.shot .foot,#reportCard.shot .rcgrid{font-size:18px;margin-top:14px}
 #reportCard.shot h3{font-size:28px;margin-bottom:12px}
+/* 下載圖片：上下排（FINI → KPI → DMA → 排名兩兩並排 → 券商排名），寬度收窄、字放大 */
+#reportCard.shot.flow{max-width:1800px;width:1800px;padding:38px 40px}
+#reportCard.shot.flow .rp-head{margin-bottom:20px;border-bottom-width:4px}
+#reportCard.shot.flow .rp-head h2{font-size:66px}
+#reportCard.shot.flow .rp-head span{font-size:36px}
+#reportCard.shot.flow .rp-body{display:block}
+#reportCard.shot.flow .rp-left,#reportCard.shot.flow .rp-right{display:block}
+#reportCard.shot.flow table,#reportCard.shot.flow table.brk{font-size:49px;margin-bottom:28px}
+#reportCard.shot.flow table.fini{font-size:46px;margin-bottom:34px}
+#reportCard.shot.flow table.fini th{font-size:32px}
+#reportCard.shot.flow th.unit{font-size:26px;font-weight:500;line-height:1.2}
+#reportCard.shot.flow table.fini td,#reportCard.shot.flow table.fini th{padding:12px 7px}
+#reportCard.shot.flow td,#reportCard.shot.flow th{padding:12px 12px}
+#reportCard.shot.flow th{font-size:33px}
+#reportCard.shot.flow table.kpi td.lbl{width:330px}
+#reportCard.shot.flow table.kpi td.lbl b{font-size:40px;white-space:nowrap}
+#reportCard.shot.flow table.kpi td.lbl span{font-size:28px}
+#reportCard.shot.flow table.kpi td.sub{font-size:31px;width:215px}
+#reportCard.shot.flow table.dma{max-width:none;width:100%;margin-bottom:38px}
+#reportCard.shot.flow .rk2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 34px}
+#reportCard.shot.flow .rk2 table{font-size:41px;margin-bottom:16px}
+#reportCard.shot.flow .rk2 td,#reportCard.shot.flow .rk2 th{padding:11px 8px}
+#reportCard.shot.flow .rk2 th{font-size:30px;line-height:1.15;white-space:normal;vertical-align:bottom}
+#reportCard.shot.flow .rk-title{font-size:48px;margin:0 0 10px}
+#reportCard.shot.flow .rk4 th:nth-child(1),#reportCard.shot.flow .rk4 td:nth-child(1){width:116px}
+#reportCard.shot.flow .rk4 th:nth-child(3),#reportCard.shot.flow .rk4 td:nth-child(3){width:160px}
+#reportCard.shot.flow .rk4 th:nth-child(4),#reportCard.shot.flow .rk4 td:nth-child(4){width:112px}
+#reportCard.shot.flow h3{font-size:48px}
+#reportCard.shot.flow .foot{font-size:30px}
 #reportInputs{max-width:900px;margin-top:16px}
 #reportInputs details{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:10px 16px;margin-bottom:10px}
 #reportInputs summary{cursor:pointer;font-weight:600;padding:4px 0}
@@ -262,6 +291,7 @@ button.danger{color:var(--bad);border-color:var(--bad)}
 .mainbar{margin-top:12px}
 .holi{display:flex;flex-direction:column;gap:3px;font-size:12.5px;color:var(--mute);margin:4px 0 8px}
 .holi textarea{font:12px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:5px;padding:6px;background:var(--surface);color:var(--ink);resize:vertical}
+th.unit{font-weight:500;color:#dfe6f0;font-size:11px;text-align:left;line-height:1.2}
 </style>
 </head>
 <body>
@@ -911,7 +941,8 @@ function todayVals(){
 // ===== 匯入「市場狀況」Excel（巨集抓的每日市場資料）=====
 let mktHist=store.get('mktHist',{}); // 'YYYY/MM/DD' -> {mkt,fb,fs}
 let msRebate=store.get('msRebate',{}); // 'YYYY/MM/DD'（Market Share 檔資料截止日）-> {mtd,ytd} 實際 Rebate
-let mktMonths=store.get('mktMonths',{}); // 'YYYY/MM' -> {mkt（單邊）,fini（買+賣）}，來自 Market Share 檔的年度分頁
+let mktMonths=store.get('mktMonths',{});
+let mktPrior=store.get('mktPrior',{}); // 'YYYY/MM' -> 今年到上個月底的 {mkt,fb,fs}（FINI Turnover 的 YTD − MTD） // 'YYYY/MM' -> {mkt（單邊）,fini（買+賣）}，來自 Market Share 檔的年度分頁
 function xlDateKey(v){
   if(v==null||v==='') return null;
   if(typeof v==='number'){ const p=XLSX.SSF.parse_date_code(v); if(!p) return null; return `${p.y}/${String(p.m).padStart(2,'0')}/${String(p.d).padStart(2,'0')}`; }
@@ -926,11 +957,11 @@ function parseMarketBook(wb){
     const fi=rows.findIndex(r=>r&&r.some(c=>String(c??'').trim()==='集買')&&r.some(c=>String(c??'').trim()==='櫃賣')&&r.some(c=>String(c??'').trim()==='集')&&r.some(c=>String(c??'').trim()==='櫃'));
     if(fi>=0){ const h=rows[fi].map(c=>String(c??'').trim()); const ix=n=>h.indexOf(n);
       const c={tb:ix('集買'),ts:ix('集賣'),ob:ix('櫃買'),os:ix('櫃賣'),ta:ix('集'),oa:ix('櫃')}; const out={};
-      rows.slice(fi+1).forEach(r=>{ if(!r) return; const d=xlDateKey(r[0]); if(!d) return;
+      for(const r of rows.slice(fi+1)){ if(!r) continue; if(/^(MTD|YTD)$/.test(String(r[0]??'').trim())) break; const d=xlDateKey(r[0]); if(!d) continue; // MTD 以下（YTD、各月合計小表）不是每日資料
         const n=k=>{ const v=r[c[k]]; if(v===null||v===undefined||v==='') return null; const x=Number(String(v).replace(/,/g,'')); return isFinite(x)?x:null; };
         const tb=n('tb'),ts=n('ts'),ob=n('ob'),os=n('os'),ta=n('ta'),oa=n('oa');
-        if([tb,ts,ob,os,ta,oa].some(v=>v===null)||!(ta+oa>0)||!(tb+ob+ts+os>0)) return;
-        out[d]={mkt:ta+oa,fb:tb+ob,fs:ts+os}; });
+        if([tb,ts,ob,os,ta,oa].some(v=>v===null)||!(ta+oa>0)||!(tb+ob+ts+os>0)) continue;
+        out[d]={mkt:ta+oa,fb:tb+ob,fs:ts+os}; }
       if(Object.keys(out).length) return out; }
     const hi=rows.findIndex(r=>r&&r.some(c=>String(c||'').trim()==='集買')&&r.some(c=>String(c||'').includes('集中總金額')));
     if(hi<0) continue;
@@ -976,6 +1007,17 @@ function rebateMS(scope,d){
   if(!state||state.date!==d) return null; const tr=rebateToday(); if(tr===null||tr===undefined) return null;
   return s+tr;
 }
+// FINI Turnover 分頁的 YTD 列 − MTD 列 = 今年到上個月底的合計（有分買進／賣出）
+function parseMarketPrior(wb){
+  const ws=wb.Sheets['FINI Turnover']; if(!ws) return null;
+  const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
+  const fi=rows.findIndex(r=>r&&r.some(c=>String(c??'').trim()==='集買')&&r.some(c=>String(c??'').trim()==='櫃賣')); if(fi<0) return null;
+  const h=rows[fi].map(c=>String(c??'').trim()); const ix=n=>h.indexOf(n);
+  const row=lbl=>rows.find(r=>r&&String(r[0]??'').trim()===lbl);
+  const val=r=>{ const g=k=>Number(r[ix(k)])||0; return {mkt:g('集')+g('櫃'),fb:g('集買')+g('櫃買'),fs:g('集賣')+g('櫃賣')}; };
+  const m=row('MTD'), y=row('YTD'); if(!m||!y) return null;
+  const a=val(m), b=val(y); return {mkt:b.mkt-a.mkt,fb:b.fb-a.fb,fs:b.fs-a.fs};
+}
 // Market Share 檔的年度分頁（例如「2026」）：每月一列 JAN～DEC，有 Market Turnover（雙邊）和 FINI（買+賣）
 function parseMarketMonths(wb){
   const out={};
@@ -992,6 +1034,7 @@ function parseMarketMonths(wb){
 }
 function histSum(scope,d){
   const r=histSumDaily(scope,d); if(r||scope!=='ytd') return r;
+  { const pr=mktPrior[d.slice(0,7)], cur=histSumDaily('mtd',d); if(pr&&cur) return {mkt:cur.mkt+pr.mkt,fb:cur.fb+pr.fb,fs:cur.fs+pr.fs}; } // FINI Turnover 的 YTD 列：有分買賣
   // YTD：之前的月份用年度分頁的月合計，這個月用每天的資料
   const cur=histSumDaily('mtd',d); if(!cur) return null; const y=d.slice(0,4), m=+d.slice(5,7); const s={...cur};
   for(let i=1;i<m;i++){ const mm=mktMonths[y+'/'+String(i).padStart(2,'0')]; if(!mm) return null; s.mkt+=mm.mkt; s.fb+=mm.fini; }
@@ -1022,6 +1065,7 @@ async function importMarketBook(file,say){
     if(!ds.length) throw new Error('檔案裡沒有讀到任何一天的市場資料。');
     mktHist={...mktHist,...h}; store.set('mktHist',mktHist);
     const rb=parseMarketRebate(wb); if(rb){ msRebate={...msRebate,[ds[ds.length-1]]:rb}; store.set('msRebate',msRebate); }
+    const pr=parseMarketPrior(wb); if(pr){ mktPrior={...mktPrior,[ds[0].slice(0,7)]:pr}; store.set('mktPrior',mktPrior); }
     const mm=parseMarketMonths(wb); const mks=Object.keys(mm).sort(); if(mks.length){ mktMonths={...mktMonths,...mm}; store.set('mktMonths',mktMonths); }
     ds.forEach(d=>{ const k='mkt:'+d; const m=store.get(k,{fb:null,fs:null,mkt:null,exch:null,rebate:null,adjTurn:0,adjComm:0}); m.fb=h[d].fb; m.fs=h[d].fs; m.mkt=h[d].mkt; store.set(k,m); });
     const has=state&&h[state.date];
@@ -1278,16 +1322,21 @@ function renderReport(){
     ['每億手收','Commission per NT$100mn','per',f0],
     ['現貨交易值（億）','Turnover (NT$100mn)','turn',f2],
     ['現貨手收','Gross commission','comm',f0]];
+  const mn=x=>x===null||x===undefined?null:x/1e6; // FINI 表以百萬元顯示
   const finiRow=(lbl,k)=>{const b=k.fini_b,s=k.fini_s;const share=(b!==null&&s!==null&&k.mkt)?(b+s)/(2*k.mkt)*100:null;
-    return `<tr><td>${lbl}</td><td class="r">${f0(b)}</td><td class="r">${f0(s)}</td><td class="r ${b!==null&&s!==null&&b-s<0?'neg':''}">${b!==null&&s!==null?f0(b-s):'—'}</td><td class="r">${f0(k.mkt)}</td><td class="r">${share===null?'—':share.toFixed(2)+'%'}</td></tr>`};
+    return `<tr><td>${lbl}</td><td class="r">${f0(mn(b))}</td><td class="r">${f0(mn(s))}</td><td class="r ${b!==null&&s!==null&&b-s<0?'neg':''}">${b!==null&&s!==null?f0(mn(b-s)):'—'}</td><td class="r">${f0(mn(k.mkt))}</td><td class="r">${share===null?'—':share.toFixed(2)+'%'}</td></tr>`};
+  // YTD：之前月份來自 Market Share 年度分頁時只有 FINI 買＋賣合計，買進／賣出／買賣超顯示「—」，市佔率照算
+  const ytdMonthsOnly=!!(state&&!histSumDaily('ytd',state.date)&&!(mktPrior[state.date.slice(0,7)]&&histSumDaily('mtd',state.date))&&histSum('ytd',state.date));
+  const finiYtd=k=>{ if(!ytdMonthsOnly) return finiRow('YTD',k); const tot=k.fini_b!==null&&k.fini_s!==null?k.fini_b+k.fini_s:null; const share=tot!==null&&k.mkt?tot/(2*k.mkt)*100:null;
+    return `<tr><td>YTD</td><td class="r">—</td><td class="r">—</td><td class="r">—</td><td class="r">${f0(mn(k.mkt))}</td><td class="r">${share===null?'—':share.toFixed(2)+'%'}</td></tr>`; };
   const dmaRow=(lbl,k)=>`<tr><td>${lbl}</td><td class="r">${f0(k.dma)}</td><td class="r">${k.dma!==null&&k.turnRaw?(k.dma/k.turnRaw*100).toFixed(2)+'%':'—'}</td></tr>`;
   $('#reportCard').innerHTML=`
-   <div class="rp-head"><h2>業務達成情況</h2><span>${d} ・ 新台幣 / NTD</span></div>
+   <div class="rp-head"><h2>業務達成情況</h2><span>${d}</span></div>
    <div class="rp-body">
-   <table class="fini"><thead><tr><th></th><th class="r">FINI Buy</th><th class="r">FINI Sell</th><th class="r">FINI Net Buy</th><th class="r">Market Turnover</th><th class="r">FINI Market Share</th></tr></thead>
-   <tbody>${finiRow(md,R.day)}${finiRow('MTD',R.mtd)}</tbody></table>
+   <table class="fini"><thead><tr><th class="unit">單位：百萬元<br>NT$ mn</th><th class="r">FINI Buy</th><th class="r">FINI Sell</th><th class="r">FINI Net Buy</th><th class="r">Market Turnover</th><th class="r">FINI Market Share</th></tr></thead>
+   <tbody>${finiRow(md,R.day)}${finiRow('MTD',R.mtd)}${finiYtd(R.ytd)}</tbody></table>
    <div class="rp-left">
-   <table class="kpi"><thead><tr><th colspan="2"></th><th class="r">${d}</th><th class="r">MTD</th><th class="r">YTD</th></tr></thead><tbody>
+   <table class="kpi"><thead><tr><th colspan="2" class="unit">單位：元 NT$（交易值：億元）</th><th class="r">${d}</th><th class="r">MTD</th><th class="r">YTD</th></tr></thead><tbody>
    ${kpiRows.map(([zh,en,k,fm])=>`
      <tr class="g1"><td rowspan="3" class="lbl"><b>${zh}</b><span>${en}</span></td><td class="sub">目標 Target</td>${cols.map(c=>`<td class="r tgt">${fm(R[c][k].t)}</td>`).join('')}</tr>
      <tr><td class="sub">實際 Actual</td>${cols.map(c=>`<td class="r act">${fm(R[c][k].a)}</td>`).join('')}</tr>
@@ -1296,7 +1345,7 @@ function renderReport(){
      <tr><td class="sub">Rebate</td>${cols.map(c=>`<td class="r">${f0(R[c].rebate)}</td>`).join('')}</tr>
      <tr class="g3 net"><td class="sub">Net commission</td>${cols.map(c=>`<td class="r">${f0(R[c].net)}</td>`).join('')}</tr>
    </tbody></table>
-   <table class="dma"><thead><tr><th></th><th class="r">DMA 成交值</th><th class="r">占比</th></tr></thead><tbody>${dmaRow('日',R.day)}${dmaRow('月',R.mtd)}${dmaRow('年',R.ytd)}</tbody></table>
+   <table class="dma"><thead><tr><th class="unit">單位：元 NT$</th><th class="r">DMA 成交值</th><th class="r">占比</th></tr></thead><tbody>${dmaRow('日',R.day)}${dmaRow('月',R.mtd)}${dmaRow('年',R.ytd)}</tbody></table>
    </div><div class="rp-right">${rankingsHTML()}</div></div>
 
    <div id="brokerCard"></div>`;
@@ -1347,8 +1396,9 @@ function renderInputs(R){
 function reportRpt(){const v=todayVals();return {turn:v.turn,comm:v.comm,exch:v.exch,rebate:v.rebate,mkt:v.mkt,fb:v.fb,fs:v.fs,dma:v.dma}}
 async function reportPng(){
   const el=$('#reportCard');
-  el.classList.add('shot'); let c;
-  try{ c=await html2canvas(el,{scale:2,backgroundColor:getComputedStyle(el).backgroundColor,windowWidth:2400}); } finally{ el.classList.remove('shot'); }
+  const nRk=el.querySelectorAll('.rk2 .rk4').length||2; const lay='flow'; // 上下排，排名兩兩並排放在 DMA 下面
+  el.classList.add('shot',lay); let c;
+  try{ c=await html2canvas(el,{scale:2,backgroundColor:getComputedStyle(el).backgroundColor,windowWidth:2400}); } finally{ el.classList.remove('shot',lay); }
   const blob=await new Promise(r=>c.toBlob(r,'image/png')); await saveFile(`業務達成情況_${state.date.replace(/\//g,'')}.png`,blob);
 }
 function reportSheet(){
@@ -1723,7 +1773,7 @@ async function syncNow(reloadIfChanged=true){
 }
 async function applyPulled(){
   savedMap=store.get('acmap',{}); alias=store.get('alias',{});
-  targets=store.get('targets',targets); base=store.get('base',base); mktHist=store.get('mktHist',mktHist); mktMonths=store.get('mktMonths',mktMonths); msRebate=store.get('msRebate',msRebate); hist=store.get('hist',hist); histIndex=null;
+  targets=store.get('targets',targets); base=store.get('base',base); mktHist=store.get('mktHist',mktHist); mktMonths=store.get('mktMonths',mktMonths); mktPrior=store.get('mktPrior',mktPrior); msRebate=store.get('msRebate',msRebate); hist=store.get('hist',hist); histIndex=null;
   rules=store.get('rebateRules',null)||rules; exchRate=store.get('exchRate',exchRate); brkMap=store.get('brkMap',null)||brkMap;
   snapKeys=(await IDB.keys().catch(()=>[])).map(String); fillDaySel();
   const want=(state&&state.date&&snapKeys.includes(state.date))?state.date:allDates().filter(d=>snapKeys.includes(d))[0];
@@ -1895,7 +1945,7 @@ async function boot(){
   document.querySelectorAll('.slot').forEach(sl=>sl.dataset.ph=sl.querySelector('.fn').textContent);
   const ok=await IDB.open();
   if(window.__wipeIDB&&IDB.ok){ try{ await IDB.req(IDB.db.transaction('snap','readwrite').objectStore('snap').clear()); await IDB.req(IDB.db.transaction('meta','readwrite').objectStore('meta').clear()); }catch(_){} }
-  await kvLoad(); mktHist=store.get('mktHist',{}); mktMonths=store.get('mktMonths',{}); msRebate=store.get('msRebate',{}); hist=store.get('hist',null); histIndex=null;
+  await kvLoad(); mktHist=store.get('mktHist',{}); mktMonths=store.get('mktMonths',{}); mktPrior=store.get('mktPrior',{}); msRebate=store.get('msRebate',{}); hist=store.get('hist',null); histIndex=null;
   snapKeys=(await IDB.keys().catch(()=>[])).map(String);
   fillDaySel();
   await syncBoot();
