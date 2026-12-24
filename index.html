@@ -104,7 +104,7 @@ table.fini th,table.kpi thead th,table.rk th,table.dma th{background:var(--ink);
 table.kpi td.lbl{background:var(--sunk);white-space:normal;width:170px}
 table.kpi td.lbl b{display:block;font-weight:600}
 table.kpi td.lbl span{color:var(--mute);font-size:12px}
-table.kpi td.sub{color:var(--mute);font-size:12.5px}
+table.kpi td.sub{color:var(--ink);font-size:13.5px}
 table.kpi tr.g1 td{border-top:2px solid var(--line)}
 table.kpi td.tgt{color:var(--mute)}
 table.kpi td.act{font-weight:600}
@@ -169,7 +169,7 @@ table.dma{max-width:420px}
 #reportCard.shot.flow table.kpi td.lbl{width:330px}
 #reportCard.shot.flow table.kpi td.lbl b{font-size:40px;white-space:nowrap}
 #reportCard.shot.flow table.kpi td.lbl span{font-size:28px}
-#reportCard.shot.flow table.kpi td.sub{font-size:31px;width:215px}
+#reportCard.shot.flow table.kpi td.sub{font-size:35px;width:245px;color:#000}
 #reportCard.shot.flow table.dma{max-width:none;width:100%;margin-bottom:38px}
 #reportCard.shot.flow .rk2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 34px}
 #reportCard.shot.flow .rk2 table{font-size:41px;margin-bottom:16px}
@@ -1302,6 +1302,7 @@ function reportCalc(){
   return {day, mtd:{...kpis(m.sum,m.days,m.missing),valid:m.valid}, ytd:{...kpis(y.sum,y.days,y.missing),valid:y.valid}};
 }
 const f0=v=>v===null||v===undefined||!isFinite(v)?'—':Math.round(v).toLocaleString('en-US');
+const f1=v=>v===null||v===undefined||!isFinite(v)?'—':v.toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1});
 const f2=v=>v===null||v===undefined||!isFinite(v)?'—':v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
 const rr=(a,t)=>{if(a===null||a===undefined||!t)return '<td class="r rr">—</td>';const p=a/t*100;return `<td class="r rr ${p>=100?'up':'down'}">${p.toFixed(0)}%</td>`};
 function monthClients(){
@@ -1320,8 +1321,8 @@ function renderReport(){
   const R=reportCalc(); const d=state.date; const md=d.slice(5);
   const cols=['day','mtd','ytd'];
   const kpiRows=[
-    ['現貨市佔率','Overall mkt share (bps)','share',f2],
-    ['現貨 FINI 市佔率','FINI mkt share (bps)','fini',f2],
+    ['現貨市佔率','Overall mkt share (bps)','share',f1],
+    ['現貨 FINI 市佔率','FINI mkt share (bps)','fini',f1],
     ['每億手收','Commission per NT$100mn','per',f0],
     ['現貨交易值（億）','Turnover (NT$100mn)','turn',f2],
     ['現貨手收','Gross commission','comm',f0]];
